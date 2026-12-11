@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ProCam — камера с ручными настройками</title>
+<meta name="claude:search" content="Веб-камера для телефона в стиле профессионального приложения. Живой просмотр с регулировкой экспозиции, контраста, насыщенности, температуры, теней, светов, виньетки, зерна и зума, плюс пресеты, сетка, гистограмма, таймер и выбор формата кадра. Тёмный интерфейс как у камерных приложений.">
+<style>
+:root{--bg:#000;--panel:#111;--fg:#f2f2f2;--mut:#8a8a8a;--acc:#ffcc33;--chip:#222;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#000;--panel:#111;--fg:#f2f2f2;--mut:#8a8a8a;--acc:#ffcc33;--chip:#222}}
+:root[data-theme="dark"]{--bg:#000;--panel:#111;--fg:#f2f2f2;--mut:#8a8a8a;--acc:#ffcc33;--chip:#222}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:14px -apple-system,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;user-select:none}
+button{font:inherit;color:var(--fg);background:var(--chip);border:0;border-radius:16px;padding:6px 12px;white-space:nowrap}
+button.on{background:var(--acc);color:#000}
+.row{display:flex;gap:8px;padding:6px 10px;overflow-x:auto;scrollbar-width:none}
+.row::-webkit-scrollbar{display:none}
+#view{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative}
+#c{max-width:100%;max-height:100%;display:block}
+#v{position:absolute;width:1px;height:1px;opacity:0}
+#h{position:absolute;top:8px;left:8px;width:128px;height:48px;background:rgba(0,0,0,.4);border-radius:6px}
+#cd{position:absolute;font-size:96px;font-weight:700;text-shadow:0 0 20px #000}
+#fl{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+#start{position:absolute;padding:14px 22px;font-size:17px;background:var(--acc);color:#000;border-radius:24px}
+#msg{position:absolute;bottom:10px;left:10px;right:10px;text-align:center;color:var(--mut)}
+.sl{display:flex;align-items:center;gap:10px;padding:4px 14px}
+.sl input{flex:1;accent-color:var(--acc)}
+#val{width:48px;text-align:right;color:var(--acc);font-variant-numeric:tabular-nums}
+.ctl{display:flex;align-items:center;justify-content:space-around;padding:10px 0 12px}
+#shot{width:70px;height:70px;border-radius:50%;background:#fff;border:5px solid #555;padding:0}
+#thumb{width:48px;height:48px;border-radius:10px;background:#222 center/cover;padding:0}
+#sw{width:48px;height:48px;border-radius:50%;font-size:20px;padding:0}
+#pv{position:fixed;inset:0;background:#000;display:none;flex-direction:column;align-items:center;justify-content:center;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px);z-index:5}
+#pv img{max-width:100%;max-height:80%}
+#pv p{color:var(--mut);margin:12px}
+</style>
+</head>
+<body>
+<div class="row" id="top">
+<button id="bGrid">Сетка</button><button id="bTimer">Таймер: выкл</button><button id="bAsp">Формат: полный</button><button id="bHist" class="on">Гистограмма</button><button id="bMono">Ч/Б</button><button id="bReset">Сброс</button>
+</div>
+<div id="view">
+<canvas id="c"></canvas><video id="v" playsinline muted autoplay></video>
+<canvas id="h" width="128" height="48"></canvas>
+<div id="cd"></div><div id="fl"></div>
+<button id="start">Включить камеру</button><div id="msg"></div>
+</div>
+<div class="row" id="pre"></div>
+<div class="row" id="par"></div>
+<div class="sl"><input type="range" id="rng"><span id="val"></span></div>
+<div class="ctl"><button id="thumb" aria-label="Последнее фото"></button><button id="shot" aria-label="Снять"></button><button id="sw" aria-label="Сменить камеру">⟲</button></div>
+<div id="pv"><img id="pimg" alt="Снимок"><p>Зажми фото → «Сохранить в Фото»</p><button id="pclose">Закрыть</button></div>
+<script>
+const $=s=>document.querySelector(s);
+const P={ex:['Экспозиция',-2,2,0],co:['Контраст',.5,1.8,1],sa:['Насыщенность',0,2,1],te:['Температура',-1,1,0],ti:['Оттенок',-1,1,0],sh:['Тени',-1,1,0],hi:['Света',-1,1,0],vi:['Виньетка',0,1,0],gr:['Зерно',0,1,0],zm:['Зум',1,5,1]};
+const V={};let mono=0,grid=0,showH=1,timer=0,asp=0,cur='ex',facing='environment',stream,photos=[];
+const PR={'Обычный':{},'Плёнка':{te:.25,co:1.1,sa:.9,sh:.2,gr:.35,vi:.35},'Кино':{te:-.2,ti:-.1,co:1.25,sa:.85,hi:.3,vi:.4},'Нуар':{co:1.5,vi:.5,gr:.25,mo:1},'Сочный':{sa:1.5,co:1.2,ex:.1},'Мягкий':{co:.8,sh:.4,hi:.3,sa:.9,te:.1}};
+const ASP=[[0,'полный'],[3/4,'3:4'],[1,'1:1'],[9/16,'9:16']];
+function reset(){for(const k in P)V[k]=P[k][3];mono=0;$('#bMono').classList.remove('on');sel(cur)}
+const par=$('#par'),rng=$('#rng');
+for(const k in P){const b=document.createElement('button');b.textContent=P[k][0];b.dataset.k=k;b.onclick=()=>sel(k);par.append(b)}
+function sel(k){cur=k;const[,mn,mx]=P[k];rng.min=mn;rng.max=mx;rng.step=(mx-mn)/200;rng.value=V[k];showV();par.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.k===k))}
+function showV(){const x=V[cur];$('#val').textContent=cur==='zm'?x.toFixed(1)+'×':(x>0&&P[cur][3]===0?'+':'')+x.toFixed(2)}
+rng.oninput=()=>{V[cur]=+rng.value;showV()};
+rng.ondblclick=()=>{V[cur]=P[cur][3];sel(cur)};
+for(const n in PR){const b=document.createElement('button');b.textContent=n;b.onclick=()=>{const z=V.zm;reset();V.zm=z;for(const k in PR[n])k==='mo'?mono=1:V[k]=PR[n][k];$('#bMono').classList.toggle('on',!!mono);sel(cur);$('#pre').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))};$('#pre').append(b)}
+$('#bGrid').onclick=e=>{grid^=1;e.target.classList.toggle('on',!!grid)};
+$('#bHist').onclick=e=>{showH^=1;e.target.classList.toggle('on',!!showH);$('#h').style.display=showH?'':'none'};
+$('#bMono').onclick=e=>{mono^=1;e.target.classList.toggle('on',!!mono)};
+$('#bTimer').onclick=e=>{timer=timer===0?3:timer===3?10:0;e.target.textContent='Таймер: '+(timer?timer+' с':'выкл');e.target.classList.toggle('on',!!timer)};
+$('#bAsp').onclick=e=>{asp=(asp+1)%ASP.length;e.target.textContent='Формат: '+ASP[asp][1]};
+$('#bReset').onclick=()=>{reset();$('#pre').querySelectorAll('button').forEach(x=>x.classList.remove('on'))};
+reset();
+const vid=$('#v');
+async function start(){if(stream)stream.getTracks().forEach(t=>t.stop());
+try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1920}},audio:false});vid.srcObject=stream;await vid.play();$('#start').style.display='none';$('#msg').textContent=''}
+catch(e){$('#msg').textContent='Нет доступа к камере ('+e.name+'). Разреши камеру для этого сайта или открой ссылку в Safari.'}}
+$('#start').onclick=start;$('#sw').onclick=()=>{facing=facing==='user'?'environment':'user';start()};
+const cv=$('#c'),gl=cv.getContext('webgl',{preserveDrawingBuffer:true});
+const VS='attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
+const FS=`precision mediump float;varying vec2 v;uniform sampler2D t;uniform float ex,co,sa,te,ti,sh,hi,vi,gr,tm,mo,fl,gd;uniform vec2 sc,res;
+float rnd(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){vec2 u=.5+(v-.5)*sc;if(fl>.5)u.x=1.-u.x;vec3 c=texture2D(t,u).rgb*exp2(ex);
+float l=dot(c,vec3(.299,.587,.114));c+=sh*.35*(1.-smoothstep(0.,.6,l));c-=hi*.35*smoothstep(.4,1.,l);
+c.r+=te*.12;c.b-=te*.12;c.g+=ti*.1;c=(c-.5)*co+.5;l=dot(c,vec3(.299,.587,.114));c=mix(vec3(l),c,mo>.5?0.:sa);
+c*=1.-vi*smoothstep(.25,.85,distance(v,vec2(.5)));c+=(rnd(v*res+tm)-.5)*gr*.25;
+vec2 q=v*3.,f=abs(q-floor(q+.5));float lw=4.5/min(res.x,res.y);
+if(gd>.5&&(f.x<lw||f.y<lw)&&min(q.x,q.y)>.1&&max(q.x,q.y)<2.9)c=mix(c,vec3(1.),.5);
+gl_FragColor=vec4(clamp(c,0.,1.),1.);}`;
+function mk(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);return x}
+const pr=gl.createProgram();gl.attachShader(pr,mk(gl.VERTEX_SHADER,VS));gl.attachShader(pr,mk(gl.FRAGMENT_SHADER,FS));gl.linkProgram(pr);gl.useProgram(pr);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const pa=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(pa);gl.vertexAttribPointer(pa,2,gl.FLOAT,false,0,0);
+gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+[[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]].forEach(([a,b])=>gl.texParameteri(gl.TEXTURE_2D,a,b));
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+const U={};'ex co sa te ti sh hi vi gr tm mo fl gd sc res'.split(' ').forEach(n=>U[n]=gl.getUniformLocation(pr,n));
+function draw(gd){const W=vid.videoWidth,H=vid.videoHeight,vr=W/H,r=ASP[asp][0]||vr;let sx=1,sy=1,w=W,h=H;
+if(r<vr){sx=r/vr;w=Math.round(H*r)}else{sy=vr/r;h=Math.round(W/r)}
+if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+gl.viewport(0,0,w,h);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,vid);
+for(const k of['ex','co','sa','te','ti','sh','hi','vi','gr'])gl.uniform1f(U[k],V[k]);
+gl.uniform1f(U.mo,mono);gl.uniform1f(U.tm,Math.random()*99);gl.uniform1f(U.fl,facing==='user'?1:0);gl.uniform1f(U.gd,gd);
+gl.uniform2f(U.sc,sx/V.zm,sy/V.zm);gl.uniform2f(U.res,w,h);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
+const hx=$('#h').getContext('2d'),sm=document.createElement('canvas');sm.width=sm.height=64;const sx2=sm.getContext('2d',{willReadFrequently:true});
+function hist(){sx2.drawImage(cv,0,0,64,64);const d=sx2.getImageData(0,0,64,64).data,b=new Array(64).fill(0);
+for(let i=0;i<d.length;i+=4)b[(d[i]*.299+d[i+1]*.587+d[i+2]*.114)>>2]++;const m=Math.max(...b);
+hx.clearRect(0,0,128,48);hx.fillStyle='rgba(255,255,255,.85)';b.forEach((x,i)=>hx.fillRect(i*2,48-x/m*46,2,x/m*46))}
+let fr=0;(function loop(){requestAnimationFrame(loop);if(vid.readyState<2)return;draw(grid);if(showH&&++fr%6===0)hist()})();
+async function shoot(){if(vid.readyState<2)return;for(let t=timer;t>0;t--){$('#cd').textContent=t;await new Promise(r=>setTimeout(r,1000))}$('#cd').textContent='';
+draw(0);const url=cv.toDataURL('image/jpeg',.95);photos.unshift(url);$('#thumb').style.backgroundImage=`url(${url})`;
+const f=$('#fl');f.style.transition='none';f.style.opacity=.8;requestAnimationFrame(()=>{f.style.transition='opacity .25s';f.style.opacity=0})}
+$('#shot').onclick=shoot;
+$('#thumb').onclick=()=>{if(!photos.length)return;$('#pimg').src=photos[0];$('#pv').style.display='flex'};
+$('#pclose').onclick=()=>$('#pv').style.display='none';
+</script>
+</body>
+</html>
